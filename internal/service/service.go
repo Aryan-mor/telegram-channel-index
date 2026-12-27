@@ -384,6 +384,9 @@ func (s *Service) page(ctx context.Context, chat, owner int64, tag string, page 
 }
 
 func (s *Service) onCallback(ctx context.Context, in Incoming) []Action {
+	if tag, ok := strings.CutPrefix(in.CallbackData, unsubPrefix); ok {
+		return s.pressUnsubscribe(ctx, in, tag)
+	}
 	op, listID, arg, ok := parseCallback(in.CallbackData)
 	if !ok {
 		return s.answer(in, "no")

@@ -13,7 +13,7 @@ import (
 // notify runs one round and returns what each chat got. A chat listed in fail gets that error.
 func notify(s *Service, fail map[string]error) (map[string][]string, error) {
 	sent := map[string][]string{}
-	err := s.Notify(context.Background(), func(_ context.Context, addr, text string) error {
+	err := s.Notify(context.Background(), func(_ context.Context, addr, text string, _ [][]Button) error {
 		if err := fail[addr]; err != nil {
 			return err
 		}
@@ -190,5 +190,39 @@ func TestInviteOnlyChannelIsSentAsALink(t *testing.T) {
 	want := "new channels:\nhttps://t.me/+abcdefghij news 5 T"
 	if err != nil || len(sent["5"]) != 1 || sent["5"][0] != want {
 		t.Fatalf("sent %v, err %v", sent, err)
+	}
+}
+
+func TestNoticeButtonsUnsubscribe(t *testing.T) {
+	s, st := newTest(t, Config{})
+	person := From{ID: 5}
+	for _, tag := range []string{"news", "movie", "anime"} {
+		s.ask("/subscribe "+tag, person)
+	}
+	goLive(t, st, addChannel(t, st, "channelone", "news", "movie"))
+	goLive(t, st, addChannel(t, st, "channeltwo", "news"))
+	var rows [][]Button
+	err := s.Notify(context.Background(), func(_ context.Context, _, _ string, r [][]Button) error {
+		rows = r
+		return nil
+	})
+	// One button for each followed tag in the notice, once. anime brought nothing.
+	if err != nil || len(rows) != 2 || rows[0][0] != (Button{"Unsubscribe movie", "unsub:movie"}) || rows[1][0] != (Button{"Unsubscribe news", "unsub:news"}) {
+		t.Fatalf("buttons %v, err %v", rows, err)
+	}
+	press := func(data string) string {
+		return oneAnswer(t, s.Handle(context.Background(), Incoming{From: person, ChatID: 5, CallbackID: "c", CallbackData: data}))
+	}
+	if got := press(rows[1][0].Data); got != "ok" {
+		t.Fatal(got)
+	}
+	if got := press(rows[1][0].Data); got != "no" {
+		t.Fatalf("second press: %q", got)
+	}
+	if got := press("unsub:"); got != "no" {
+		t.Fatalf("empty tag: %q", got)
+	}
+	if got := one(t, s.ask("/subscribe", person)); got != "anime\nmovie" {
+		t.Fatal(got)
 	}
 }

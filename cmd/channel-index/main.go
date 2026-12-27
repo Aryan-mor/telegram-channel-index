@@ -160,14 +160,19 @@ func incoming(u botapi.Update) (service.Incoming, bool) {
 	return in, true
 }
 
-func apply(ctx context.Context, bot *botapi.Client, svc *service.Service, a service.Action) error {
-	rows := make([][]botapi.Button, len(a.Rows))
-	for i, row := range a.Rows {
+func botRows(in [][]service.Button) [][]botapi.Button {
+	rows := make([][]botapi.Button, len(in))
+	for i, row := range in {
 		rows[i] = make([]botapi.Button, len(row))
 		for j, b := range row {
 			rows[i][j] = botapi.Button{Text: b.Text, Data: b.Data}
 		}
 	}
+	return rows
+}
+
+func apply(ctx context.Context, bot *botapi.Client, svc *service.Service, a service.Action) error {
+	rows := botRows(a.Rows)
 	switch a.Kind {
 	case "answer":
 		return bot.Answer(ctx, a.CallbackID, a.Text)
@@ -187,8 +192,8 @@ func apply(ctx context.Context, bot *botapi.Client, svc *service.Service, a serv
 
 // notifier sends notices through the bot and tells the service which chats are closed to it.
 func notifier(bot *botapi.Client) service.Sender {
-	return func(ctx context.Context, addr, text string) error {
-		_, err := bot.Send(ctx, addr, text, nil)
+	return func(ctx context.Context, addr, text string, rows [][]service.Button) error {
+		_, err := bot.Send(ctx, addr, text, botRows(rows))
 		if errors.Is(err, botapi.ErrUnreachable) {
 			return fmt.Errorf("%w: %w", service.ErrUnreachable, err)
 		}

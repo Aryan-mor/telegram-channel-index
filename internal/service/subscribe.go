@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,10 +20,12 @@ const (
 	notifyEvery = 5 * time.Second
 	// sendGap keeps notices under Telegram's limit of about 30 messages per second.
 	sendGap = 50 * time.Millisecond
+	// unsubPrefix marks the callback data of a button under a notice.
+	unsubPrefix = "unsub:"
 )
 
-// Sender sends one notice to a chat: a numeric id, or "@name" for a bot.
-type Sender func(ctx context.Context, addr, text string) error
+// Sender sends one notice and its buttons to a chat: a numeric id, or "@name" for a bot.
+type Sender func(ctx context.Context, addr, text string, rows [][]Button) error
 
 // ErrUnreachable is what a Sender returns for a chat that takes no message from the bot.
 var ErrUnreachable = errors.New("subscriber unreachable")
@@ -78,6 +81,29 @@ func (s *Service) subscription(ctx context.Context, in Incoming, name, args stri
 	}
 }
 
+// pressUnsubscribe acts on a button under a notice. It answers like /unsubscribe.
+func (s *Service) pressUnsubscribe(ctx context.Context, in Incoming, tag string) []Action {
+	a := s.subscription(ctx, in, "/unsubscribe", tag)
+	if len(a) == 0 {
+		return s.answer(in, "no")
+	}
+	return s.answer(in, a[0].Text)
+}
+
+// unsubscribeButtons offers one button for each followed tag that a notice is about.
+func unsubscribeButtons(notices []store.Notice) [][]Button {
+	var followed []string
+	for _, n := range notices {
+		followed = append(followed, strings.Fields(n.Tags)...)
+	}
+	slices.Sort(followed)
+	var rows [][]Button
+	for _, t := range slices.Compact(followed) {
+		rows = append(rows, []Button{{Text: "Unsubscribe " + t, Data: unsubPrefix + t}})
+	}
+	return rows
+}
+
 // RunNotifier announces new channels until ctx ends.
 func (s *Service) RunNotifier(ctx context.Context, send Sender, log *slog.Logger) {
 	for ctx.Err() == nil {
@@ -119,7 +145,7 @@ func (s *Service) notifyOne(ctx context.Context, sub store.Subscriber, send Send
 	if role&store.RoleRead == 0 {
 		return s.st.MarkSent(ctx, sub.User, notices, s.cfg.Now())
 	}
-	err = send(ctx, sub.Addr, formatNotices(notices))
+	err = send(ctx, sub.Addr, formatNotices(notices), unsubscribeButtons(notices))
 	if err != nil && !errors.Is(err, ErrUnreachable) {
 		return err
 	}

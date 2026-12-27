@@ -49,6 +49,7 @@ https://t.me/somechannel movie news 18300 Title text
 https://t.me/+AbCdEfGhIj movie 2100 Private title
 ```
 
+- Under a notice there is an `Unsubscribe <tag>` button for each followed tag it is about. Bots, which cannot press buttons, send `/unsubscribe <tag>`.
 - A channel is announced once the checker has made it live, or when a live channel gets a tag you follow. Pending channels are never announced.
 - You hear about a channel once, even if you follow several of its tags.
 - Channels that were already under the tag when you subscribed are not sent. Use `/search` to read them.
