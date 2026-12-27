@@ -131,17 +131,25 @@ func formatNotices(notices []store.Notice) string {
 	var b strings.Builder
 	b.WriteString("new channels:")
 	for _, n := range notices {
-		// A private channel is named as in search, so a notice never hands out its invite link.
-		label := refLabel(n.Username, n.InviteHash, n.PeerID)
-		if n.Username != "" {
-			label = "https://t.me/" + n.Username
-		}
-		fmt.Fprintf(&b, "\n%s %s %d", label, n.Tags, n.Members)
+		fmt.Fprintf(&b, "\n%s %s %d", noticeLink(n), n.Tags, n.Members)
 		if title := oneLine(n.Title); title != "" {
 			b.WriteString(" " + title)
 		}
 	}
 	return b.String()
+}
+
+// noticeLink is a link to the channel where there is one. It shows no more than search does: the
+// invite of a private channel only when search names the channel by it too.
+func noticeLink(n store.Notice) string {
+	switch {
+	case n.Username != "":
+		return "https://t.me/" + n.Username
+	case n.PeerID == 0 && n.InviteHash != "":
+		return "https://t.me/+" + n.InviteHash
+	default:
+		return refLabel(n.Username, n.InviteHash, n.PeerID)
+	}
 }
 
 func sleep(ctx context.Context, d time.Duration) {

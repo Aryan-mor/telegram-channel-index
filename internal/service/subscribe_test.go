@@ -172,3 +172,23 @@ func TestNoticesComeInPages(t *testing.T) {
 		}
 	}
 }
+
+func TestInviteOnlyChannelIsSentAsALink(t *testing.T) {
+	s, st := newTest(t, Config{PrivateLinks: true})
+	s.ask("/subscribe news", From{ID: 5})
+	s.ask("/add t.me/+abcdefghij news", From{ID: 9})
+	ctx := context.Background()
+	ch, ok, err := st.Find(ctx, "", "abcdefghij", 0)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	// The checker does not join, so an invite preview carries no channel id.
+	if err := st.MarkLive(ctx, ch.ID, store.Report{Title: "T", Members: 5}, time.Unix(1_700_000_000, 0)); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := notify(s, nil)
+	want := "new channels:\nhttps://t.me/+abcdefghij news 5 T"
+	if err != nil || len(sent["5"]) != 1 || sent["5"][0] != want {
+		t.Fatalf("sent %v, err %v", sent, err)
+	}
+}
