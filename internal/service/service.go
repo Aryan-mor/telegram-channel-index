@@ -1,5 +1,5 @@
-// Package service turns one incoming update into actions. It knows nothing about HTTP,
-// so it can be tested without a network.
+// Package service turns one incoming update into actions, and announces new channels to
+// subscribers. It knows nothing about HTTP, so it can be tested without a network.
 package service
 
 import (
@@ -38,6 +38,8 @@ type From struct {
 	ID    int64
 	IsBot bool
 	Lang  string
+	// Username is the sender's public name without "@". It may be empty.
+	Username string
 }
 
 // Incoming is one message or one button press.
@@ -103,7 +105,9 @@ const helpText = `commands
 /search movie
 /add @channel movie
 /tag @channel movie
-/info @channel`
+/info @channel
+/subscribe movie
+/unsubscribe movie`
 
 // Handle answers one update. No actions means stay silent.
 func (s *Service) Handle(ctx context.Context, in Incoming) []Action {
@@ -149,6 +153,11 @@ func (s *Service) Handle(ctx context.Context, in Incoming) []Action {
 			return nil
 		}
 		return s.info(ctx, in, cmd.args)
+	case "/subscribe", "/unsubscribe":
+		if role&store.RoleRead == 0 {
+			return nil
+		}
+		return s.subscription(ctx, in, cmd.name, cmd.args)
 	case "/accept":
 		return s.voteCmd(ctx, in, cmd.args, 1)
 	case "/reject":

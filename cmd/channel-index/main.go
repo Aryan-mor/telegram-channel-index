@@ -113,6 +113,8 @@ func serve(ctx context.Context, log *slog.Logger) error {
 	go runVerifier(ctx, st, log)
 
 	bot := botapi.New(token)
+	go svc.RunNotifier(ctx, notifier(bot), log)
+
 	log.Info("bot running")
 	return bot.Run(ctx, func(ctx context.Context, u botapi.Update) {
 		in, ok := incoming(u)
@@ -148,7 +150,7 @@ func incoming(u botapi.Update) (service.Incoming, bool) {
 		return service.Incoming{}, false
 	}
 	in := service.Incoming{
-		From:   service.From{ID: m.From.ID, IsBot: m.From.IsBot, Lang: m.From.LanguageCode},
+		From:   service.From{ID: m.From.ID, IsBot: m.From.IsBot, Lang: m.From.LanguageCode, Username: m.From.Username},
 		ChatID: m.Chat.ID,
 		Text:   m.Text,
 	}
@@ -180,6 +182,17 @@ func apply(ctx context.Context, bot *botapi.Client, svc *service.Service, a serv
 			return svc.BindList(ctx, a.ListID, a.ChatID, id)
 		}
 		return nil
+	}
+}
+
+// notifier sends notices through the bot and tells the service which chats are closed to it.
+func notifier(bot *botapi.Client) service.Sender {
+	return func(ctx context.Context, addr, text string) error {
+		_, err := bot.Send(ctx, addr, text, nil)
+		if errors.Is(err, botapi.ErrUnreachable) {
+			return fmt.Errorf("%w: %w", service.ErrUnreachable, err)
+		}
+		return err
 	}
 }
 

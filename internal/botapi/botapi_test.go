@@ -3,6 +3,7 @@ package botapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -152,5 +153,30 @@ func TestRetryAfterAndTokenScrub(t *testing.T) {
 	_, err := c.Send(context.Background(), 1, "x", nil)
 	if err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Fatalf("error leaks the token: %v", err)
+	}
+}
+
+func TestSendTellsUnreachableChatsApart(t *testing.T) {
+	status, desc := 0, ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(status)
+		io.WriteString(w, `{"ok":false,"description":"`+desc+`"}`)
+	}))
+	defer srv.Close()
+	c := New("123:SECRET")
+	c.base = srv.URL
+	for _, tc := range []struct {
+		status      int
+		desc        string
+		unreachable bool
+	}{
+		{403, "Forbidden: bot was blocked by the user", true},
+		{400, "Bad Request: chat not found", true},
+		{500, "Internal Server Error", false},
+	} {
+		status, desc = tc.status, tc.desc
+		if _, err := c.Send(context.Background(), "@some_bot", "x", nil); errors.Is(err, ErrUnreachable) != tc.unreachable {
+			t.Errorf("%s: unreachable=%v, err=%v", tc.desc, !tc.unreachable, err)
+		}
 	}
 }

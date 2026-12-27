@@ -85,6 +85,9 @@ type envelope struct {
 	} `json:"parameters"`
 }
 
+// ErrUnreachable means the chat takes no message from this bot, for example after a block.
+var ErrUnreachable = errors.New("chat unreachable")
+
 // call posts a JSON request. The token is cut out of every error text.
 func (c *Client) call(ctx context.Context, method string, body any) (json.RawMessage, error) {
 	for attempt := 0; ; attempt++ {
@@ -121,7 +124,11 @@ func (c *Client) call(ctx context.Context, method string, body any) (json.RawMes
 				return nil, ctx.Err()
 			}
 		}
-		return nil, fmt.Errorf("%s: %s", method, env.Description)
+		err = fmt.Errorf("%s: %s", method, env.Description)
+		if resp.StatusCode == http.StatusForbidden || strings.Contains(env.Description, "chat not found") {
+			err = fmt.Errorf("%w: %w", ErrUnreachable, err)
+		}
+		return nil, err
 	}
 }
 
@@ -150,8 +157,9 @@ func markup(rows [][]Button) any {
 	return map[string]any{"inline_keyboard": rows}
 }
 
-// Send sends a text message and returns its id. Link previews are turned off.
-func (c *Client) Send(ctx context.Context, chatID int64, text string, rows [][]Button) (int64, error) {
+// Send sends a text message to a chat, given as a numeric id or an "@username", and returns the
+// message id. Link previews are turned off.
+func (c *Client) Send(ctx context.Context, chatID any, text string, rows [][]Button) (int64, error) {
 	body := map[string]any{
 		"chat_id":              chatID,
 		"text":                 text,

@@ -1,4 +1,4 @@
-// Package store keeps channels, tags, votes and list snapshots in SQLite.
+// Package store keeps channels, tags, votes, list snapshots and subscriptions in SQLite.
 package store
 
 import (
@@ -138,6 +138,19 @@ CREATE TABLE IF NOT EXISTS members(
   id   INTEGER PRIMARY KEY,
   role INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS subs(
+  user_id INTEGER NOT NULL,
+  tag     TEXT NOT NULL,
+  addr    TEXT NOT NULL,
+  PRIMARY KEY(user_id, tag)
+);
+CREATE TABLE IF NOT EXISTS queue(
+  user_id    INTEGER NOT NULL,
+  channel_id INTEGER NOT NULL,
+  sent       INTEGER NOT NULL DEFAULT 0,
+  UNIQUE(user_id, channel_id)
+);
+CREATE INDEX IF NOT EXISTS queue_unsent ON queue(user_id, channel_id) WHERE sent=0;
 `
 
 // Open opens or creates the database file.
@@ -172,8 +185,9 @@ func renameTag(db *sql.DB, from, to string) error {
 		`DELETE FROM votes WHERE tag=? AND EXISTS (SELECT 1 FROM votes v WHERE v.voter_id=votes.voter_id AND v.channel_id=votes.channel_id AND v.tag=?)`,
 		`UPDATE votes SET tag=? WHERE tag=?`,
 		`UPDATE lists SET tag=? WHERE tag=?`,
+		`UPDATE OR IGNORE subs SET tag=? WHERE tag=?`,
 	}
-	args := [][2]string{{from, to}, {to, from}, {from, to}, {to, from}, {to, from}}
+	args := [][2]string{{from, to}, {to, from}, {from, to}, {to, from}, {to, from}, {to, from}}
 	for i, q := range steps {
 		if _, err := tx.Exec(q, args[i][0], args[i][1]); err != nil {
 			return fmt.Errorf("rename tag %s: %w", from, err)
@@ -269,17 +283,34 @@ func (s *Store) Channel(ctx context.Context, id int64) (Channel, error) {
 	return ch, err
 }
 
-// AddTags attaches tags. A tag that is already there is left as it is.
+// AddTags attaches tags. A tag that is already there is left as it is. A new tag on a live
+// channel is queued for the tag's subscribers.
 func (s *Store) AddTags(ctx context.Context, channelID, by int64, tags []string, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	for _, t := range tags {
-		if _, err := s.db.ExecContext(ctx,
+		res, err := tx.ExecContext(ctx,
 			`INSERT INTO channel_tags(channel_id, tag, added_by, created_unix) VALUES(?,?,?,?)
 			 ON CONFLICT(channel_id, tag) DO NOTHING`,
-			channelID, t, by, now.Unix()); err != nil {
+			channelID, t, by, now.Unix())
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			continue
+		}
+		if err := queueNotices(ctx, tx, channelID, t); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
 // HasTag reports whether the channel carries the tag.
@@ -677,13 +708,29 @@ type Report struct {
 	Reject   bool
 }
 
-// MarkLive stores a successful check. It does nothing once the channel is no longer pending.
+// MarkLive stores a successful check and queues the channel for subscribers. It does nothing
+// once the channel is no longer pending.
 func (s *Store) MarkLive(ctx context.Context, id int64, r Report, now time.Time) error {
-	_, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx,
 		`UPDATE channels SET peer_id=?, username=COALESCE(?, username), title=?, members=?, last_post_unix=?, state=?, checked_unix=?, tries=tries+1
 		 WHERE id=? AND state=?`,
 		nullID(r.PeerID), nullStr(r.Username), r.Title, r.Members, r.LastPost, StateLive, now.Unix(), id, StatePending)
-	return err
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	if err := queueNotices(ctx, tx, id, ""); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func nullID(id int64) any {
